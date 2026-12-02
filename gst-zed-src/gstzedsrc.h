@@ -56,6 +56,8 @@ struct _GstZedSrc {
     GString svo_file;
     gboolean svo_real_time_mode;   // SVO playback: real-time pacing (drops frames under load) vs process every frame
     gboolean force_svga;
+    gboolean svo_loop;        // SVO playback: seek back to the start at the end instead of EOS
+    guint svo_loops;          // svo_loop: how many times the SVO has wrapped
     guint svga_src_height;    // force_svga: image height retrieved from the SDK
     GString opencv_calibration_file;
     GString stream_ip;
@@ -94,6 +96,7 @@ struct _GstZedSrc {
     gfloat init_orient_roll;
     gfloat init_orient_pitch;
     gfloat init_orient_yaw;
+    sl::Transform init_world_transform;   // pos_tracking: start pose built from init-*; svo_loop resets to it
     gint pos_trk_mode;
 
     gboolean object_detection;
