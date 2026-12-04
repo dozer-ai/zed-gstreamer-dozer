@@ -58,6 +58,7 @@ struct _GstZedSrc {
     gboolean force_svga;
     gboolean svo_loop;        // SVO playback: seek back to the start at the end instead of EOS
     guint svo_loops;          // svo_loop: how many times the SVO has wrapped
+    gint64 frames_grabbed;    // live: frames grabbed so far, the next frame's number
     guint svga_src_height;    // force_svga: image height retrieved from the SDK
     GString opencv_calibration_file;
     GString stream_ip;
