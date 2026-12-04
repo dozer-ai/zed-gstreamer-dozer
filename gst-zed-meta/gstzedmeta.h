@@ -192,7 +192,6 @@ struct _GstZedSrcMeta {
 
     guint64 image_ts;      // the camera's frame time [ns]: zed.getTimestamp(IMAGE), an SVO's recorded time
     gint64 frame_number;   // SVO: the frame's position in the file; live: this camera's frame count
-    guint svo_loops;       // svo-loop: how many times the SVO had wrapped before this frame
 };
 
 namespace skeleton {

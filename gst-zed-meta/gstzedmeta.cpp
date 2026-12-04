@@ -112,7 +112,6 @@ static gboolean gst_zed_src_meta_transform(GstBuffer *transbuf, GstMeta *meta, G
     GstZedSrcMeta *tmeta = gst_buffer_add_zed_src_meta(transbuf, emeta->info, emeta->pose, emeta->sens, emeta->od_enabled, emeta->obj_count, emeta->objects, emeta->frame_id);
     tmeta->image_ts = emeta->image_ts;
     tmeta->frame_number = emeta->frame_number;
-    tmeta->svo_loops = emeta->svo_loops;
 
     return TRUE;
 }

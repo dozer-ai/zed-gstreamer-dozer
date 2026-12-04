@@ -3372,7 +3372,6 @@ static GstFlowReturn gst_zedsrc_fill(GstPushSrc *psrc, GstBuffer *buf) {
                                                       obj_count, obj_data, offset);
     meta->image_ts = src->zed.getTimestamp(sl::TIME_REFERENCE::IMAGE).getNanoseconds();
     meta->frame_number = src->svo_file.len ? src->zed.getSVOPosition() : src->frames_grabbed++;
-    meta->svo_loops = src->svo_loops;
 
     // Buffer release
     gst_buffer_unmap(buf, &minfo);
