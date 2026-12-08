@@ -1488,6 +1488,7 @@ static void gst_zedsrc_init(GstZedSrc *src) {
     src->force_svga = DEFAULT_PROP_FORCE_SVGA;
     src->svo_loop = DEFAULT_PROP_SVO_LOOP;
     src->svo_loops = 0;
+    src->frames_grabbed = 0;
     src->opencv_calibration_file = *g_string_new(DEFAULT_PROP_OPENCV_CALIB_FILE);
     src->stream_ip = *g_string_new(DEFAULT_PROP_STREAM_IP);
 
@@ -3369,6 +3370,9 @@ static GstFlowReturn gst_zedsrc_fill(GstPushSrc *psrc, GstBuffer *buf) {
     GstZedSrcMeta *meta = gst_buffer_add_zed_src_meta(buf, info, pose, sens,
                                                       src->object_detection | src->body_tracking,
                                                       obj_count, obj_data, offset);
+    meta->image_ts = src->zed.getTimestamp(sl::TIME_REFERENCE::IMAGE).getNanoseconds();
+    // After a grab the SVO position is the next frame's: this frame is one before it.
+    meta->frame_number = src->svo_file.len ? src->zed.getSVOPosition() - 1 : src->frames_grabbed++;
 
     // Buffer release
     gst_buffer_unmap(buf, &minfo);

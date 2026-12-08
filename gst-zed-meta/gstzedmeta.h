@@ -189,6 +189,9 @@ struct _GstZedSrcMeta {
     guint8 obj_count;
     guint64 frame_id;
     ZedObjectData objects[256];
+
+    guint64 image_ts;      // the camera's frame time [ns]: zed.getTimestamp(IMAGE), an SVO's recorded time
+    gint64 frame_number;   // SVO: the frame's position in the file; live: this camera's frame count
 };
 
 namespace skeleton {
