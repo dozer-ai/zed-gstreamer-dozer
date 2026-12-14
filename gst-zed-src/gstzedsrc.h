@@ -58,6 +58,8 @@ struct _GstZedSrc {
     GString *svo_file;
     gboolean force_svga;
     guint svga_src_height;   // force_svga: image height retrieved from the SDK
+    gboolean svo_loop;       // SVO playback: seek back to the start at the end instead of EOS
+    guint svo_loops;         // svo_loop: how many times the SVO has wrapped
     GString *opencv_calibration_file;
     GString *stream_ip;
     gint stream_port;
@@ -117,6 +119,7 @@ struct _GstZedSrc {
     gfloat init_orient_roll;
     gfloat init_orient_pitch;
     gfloat init_orient_yaw;
+    sl::Transform init_world_transform;   // pos_tracking: start pose built from init-*; svo_loop resets to it
     gint pos_trk_mode;
     gint pos_trk_compute_pref;   // sl::COMPUTE_PREFERENCE compute_preference
 
