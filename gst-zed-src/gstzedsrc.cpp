@@ -261,6 +261,7 @@ enum {
     PROP_CAM_ID,
     PROP_CAM_SN,
     PROP_SVO_FILE,
+    PROP_FORCE_SVGA,
     PROP_OPENCV_CALIB_FILE,
     PROP_STREAM_IP,
     PROP_STREAM_PORT,
@@ -578,6 +579,9 @@ static_assert(static_cast<int>(sl::GYROSCOPE_RANGE::DEFAULT) == GST_ZEDSRC_GYRO_
 #define DEFAULT_PROP_CAM_ID 0
 #define DEFAULT_PROP_CAM_SN 0
 #define DEFAULT_PROP_SVO_FILE ""
+#define DEFAULT_PROP_FORCE_SVGA FALSE
+#define SVGA_WIDTH 960
+#define SVGA_HEIGHT 600
 #define DEFAULT_PROP_OPENCV_CALIB_FILE ""
 #define DEFAULT_PROP_STREAM_IP ""
 #define DEFAULT_PROP_STREAM_PORT 30000
@@ -1417,6 +1421,15 @@ static void gst_zedsrc_class_init(GstZedSrcClass *klass) {
         g_param_spec_string("svo-file-path", "SVO file", "Input from SVO file",
                             DEFAULT_PROP_SVO_FILE,
                             (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
+
+    g_object_class_install_property(
+        gobject_class, PROP_FORCE_SVGA,
+        g_param_spec_boolean("force-svga", "Force SVGA output",
+                             "Output 960x600 (stream-type 4 only) from a ZED X input at any "
+                             "resolution, letterboxing HD1080 so frames match the camera's SVGA "
+                             "calibration. Overrides max-working-res-w/-h",
+                             DEFAULT_PROP_FORCE_SVGA,
+                             (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
 
     g_object_class_install_property(
         gobject_class, PROP_OPENCV_CALIB_FILE,
@@ -2273,6 +2286,7 @@ static void gst_zedsrc_init(GstZedSrc *src) {
     src->camera_id = DEFAULT_PROP_CAM_ID;
     src->camera_sn = DEFAULT_PROP_CAM_SN;
     src->svo_file = g_string_new(DEFAULT_PROP_SVO_FILE);
+    src->force_svga = DEFAULT_PROP_FORCE_SVGA;
     src->opencv_calibration_file = g_string_new(DEFAULT_PROP_OPENCV_CALIB_FILE);
     src->stream_ip = g_string_new(DEFAULT_PROP_STREAM_IP);
 
@@ -2458,6 +2472,9 @@ void gst_zedsrc_set_property(GObject *object, guint property_id, const GValue *v
     case PROP_SVO_FILE:
         str = g_value_get_string(value);
         g_string_assign(src->svo_file, str);
+        break;
+    case PROP_FORCE_SVGA:
+        src->force_svga = g_value_get_boolean(value);
         break;
     case PROP_OPENCV_CALIB_FILE:
         str = g_value_get_string(value);
@@ -2888,6 +2905,9 @@ void gst_zedsrc_get_property(GObject *object, guint property_id, GValue *value, 
         break;
     case PROP_SVO_FILE:
         g_value_set_string(value, src->svo_file->str);
+        break;
+    case PROP_FORCE_SVGA:
+        g_value_set_boolean(value, src->force_svga);
         break;
     case PROP_OPENCV_CALIB_FILE:
         g_value_set_string(value, src->opencv_calibration_file->str);
@@ -3435,12 +3455,16 @@ static gboolean gst_zedsrc_calculate_caps(GstZedSrc *src) {
     // The NV12 zero-copy buffers keep the capture resolution; the other images are retrieved at
     // the working resolution, smaller with max-working-res
     src->retrieve_res = src->zed.getRetrieveImageResolution();
+    if (src->force_svga) {
+        // 960 wide at the input's aspect ratio, letterboxed to 960x600 when filling
+        src->retrieve_res = sl::Resolution(SVGA_WIDTH, src->svga_src_height);
+    }
     if (format == GST_VIDEO_FORMAT_NV12) {
         width = cam_info.camera_configuration.resolution.width;
         height = cam_info.camera_configuration.resolution.height;
     } else {
         width = src->retrieve_res.width;
-        height = src->retrieve_res.height;
+        height = src->force_svga ? SVGA_HEIGHT : src->retrieve_res.height;
     }
 
     if (stream_type == GST_ZEDSRC_LEFT_RIGHT || stream_type == GST_ZEDSRC_LEFT_DEPTH) {
@@ -3726,6 +3750,10 @@ static gboolean gst_zedsrc_start_camera(GstZedSrc *src) {
         GST_INFO(" * Maximum Working Resolution: %dx%d", src->max_working_res_w,
                  src->max_working_res_h);
     }
+    if (src->force_svga) {
+        init_params.maximum_working_resolution = sl::Resolution(SVGA_WIDTH, SVGA_HEIGHT);
+        GST_INFO(" * Force SVGA: maximum working resolution %dx%d", SVGA_WIDTH, SVGA_HEIGHT);
+    }
 
     sl::String opencv_calibration_file(src->opencv_calibration_file->str);
     init_params.optional_opencv_calibration_file = opencv_calibration_file;
@@ -3799,6 +3827,18 @@ static gboolean gst_zedsrc_start_camera(GstZedSrc *src) {
                             ("The camera opened with a warning, '%s' - %s",
                              sl::toString(ret).c_str(), sl::toVerbose(ret).c_str()),
                             (NULL));
+    }
+
+    if (src->force_svga) {
+        // ZED X: SVGA is HD1200 halved; HD1080 is HD1200 less 60 rows top and bottom,
+        // so it comes out 960x540 and is letterboxed to 960x600
+        sl::Resolution native = src->zed.getCameraInformation().camera_configuration.resolution;
+        src->svga_src_height = native.height * SVGA_WIDTH / native.width;
+        if (src->stream_type != GST_ZEDSRC_LEFT_DEPTH || src->svga_src_height > SVGA_HEIGHT) {
+            GST_ELEMENT_ERROR(src, RESOURCE, SETTINGS,
+                              ("force-svga needs stream-type 4 and a ZED X input"), (NULL));
+            return FALSE;
+        }
     }
 
 #if GST_ZEDSRC_SDK_AT_LEAST(5, 5)
@@ -4963,13 +5003,20 @@ grab:
                 gst_zedsrc_copy_mat(src, right_img, minfo.data + row_bytes / 2, row_bytes,
                                     row_bytes / 2, rows);
         } else if (stream_type == GST_ZEDSRC_LEFT_DEPTH) {
-            /* RGB data on half top, depth in millimeters on half bottom (32 bits per pixel) */
-            copied =
-                gst_zedsrc_copy_mat(src, left_img, minfo.data, half / rows, half / rows, rows) &&
-                gst_zedsrc_mat_size_ok(src, depth_data, half / rows, rows);
+            /* RGB data on half top, depth in millimeters on half bottom (32 bits per pixel).
+             * force-svga letterboxes a shorter image: each half centered, zeroed rows above and
+             * below. Without it, pad is 0. */
+            const size_t row_bytes = src->retrieve_res.width * 4;
+            const size_t pad = (half / row_bytes - rows) / 2;
+            if (pad) {
+                memset(minfo.data, 0, minfo.size);
+            }
+            copied = gst_zedsrc_copy_mat(src, left_img, minfo.data + pad * row_bytes, row_bytes,
+                                         row_bytes, rows) &&
+                     gst_zedsrc_mat_size_ok(src, depth_data, row_bytes, rows);
             if (copied) {
-                uint32_t *gst_data = (uint32_t *) (minfo.data + half);
-                const size_t cols = half / rows / 4;
+                uint32_t *gst_data = (uint32_t *) (minfo.data + half + pad * row_bytes);
+                const size_t cols = row_bytes / 4;
                 for (size_t y = 0; y < rows; y++) {
                     const sl::float1 *depth_row =
                         (const sl::float1 *) (depth_data.getPtr<sl::uchar1>() +
