@@ -39,6 +39,13 @@ GST_DEBUG_CATEGORY_STATIC(gst_zedsrc_debug);
 #include "gst-zed-meta/gstzedmeta.h"
 #include "gstzedsrc.h"
 
+/* Dozer: one camera opens at a time in this process. Stereolabs advises it: "the `open()`
+ * calls are serialized rather than concurrent" (Myzhar, 2026-08-27,
+ * https://community.stereolabs.com/t/dual-zed-x-on-zed-box-duo-repeatable-argus-alreadyallocated-and-invalidstate-despite-two-working-streams-sdk-5-4-1-driver-1-4-3/11668).
+ * SDK 5.5 can crash when GMSL cameras open at once from separate threads (fixed in
+ * 5.6.0/5.6.1). */
+static GMutex open_lock;
+
 // Features added after the oldest supported ZED SDK version are only built when available
 #define GST_ZEDSRC_SDK_AT_LEAST(major, minor)                                                      \
     (ZED_SDK_MAJOR_VERSION > (major) ||                                                            \
@@ -3833,7 +3840,9 @@ static gboolean gst_zedsrc_start_camera(GstZedSrc *src) {
 #endif
 
     // ----> Open camera
+    g_mutex_lock(&open_lock);
     ret = src->zed.open(init_params);
+    g_mutex_unlock(&open_lock);
 
     if (ret > sl::ERROR_CODE::SUCCESS) {
         GST_ELEMENT_ERROR(src, RESOURCE, NOT_FOUND,
