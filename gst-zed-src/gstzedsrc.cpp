@@ -262,6 +262,7 @@ enum {
     PROP_CAM_SN,
     PROP_SVO_FILE,
     PROP_FORCE_SVGA,
+    PROP_SVO_LOOP,
     PROP_OPENCV_CALIB_FILE,
     PROP_STREAM_IP,
     PROP_STREAM_PORT,
@@ -580,6 +581,7 @@ static_assert(static_cast<int>(sl::GYROSCOPE_RANGE::DEFAULT) == GST_ZEDSRC_GYRO_
 #define DEFAULT_PROP_CAM_SN 0
 #define DEFAULT_PROP_SVO_FILE ""
 #define DEFAULT_PROP_FORCE_SVGA FALSE
+#define DEFAULT_PROP_SVO_LOOP FALSE
 #define SVGA_WIDTH 960
 #define SVGA_HEIGHT 600
 #define DEFAULT_PROP_OPENCV_CALIB_FILE ""
@@ -1433,6 +1435,17 @@ static void gst_zedsrc_class_init(GstZedSrcClass *klass) {
                              "resolution, letterboxing HD1080 so frames match the camera's SVGA "
                              "calibration. Overrides max-working-res-w/-h",
                              DEFAULT_PROP_FORCE_SVGA,
+                             (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
+
+    g_object_class_install_property(
+        gobject_class, PROP_SVO_LOOP,
+        g_param_spec_boolean("svo-loop", "Loop the SVO",
+                             "At the end of an SVO, seek back to its first frame and keep "
+                             "streaming instead of sending EOS. Each wrap posts an element message "
+                             "'zedsrc-svo-looped' with the number of wraps so far (field 'loops'). "
+                             "Buffer timestamps come from the pipeline clock, so they keep rising "
+                             "across the wrap",
+                             DEFAULT_PROP_SVO_LOOP,
                              (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
 
     g_object_class_install_property(
@@ -2291,6 +2304,8 @@ static void gst_zedsrc_init(GstZedSrc *src) {
     src->camera_sn = DEFAULT_PROP_CAM_SN;
     src->svo_file = g_string_new(DEFAULT_PROP_SVO_FILE);
     src->force_svga = DEFAULT_PROP_FORCE_SVGA;
+    src->svo_loop = DEFAULT_PROP_SVO_LOOP;
+    src->svo_loops = 0;
     src->opencv_calibration_file = g_string_new(DEFAULT_PROP_OPENCV_CALIB_FILE);
     src->stream_ip = g_string_new(DEFAULT_PROP_STREAM_IP);
 
@@ -2479,6 +2494,9 @@ void gst_zedsrc_set_property(GObject *object, guint property_id, const GValue *v
         break;
     case PROP_FORCE_SVGA:
         src->force_svga = g_value_get_boolean(value);
+        break;
+    case PROP_SVO_LOOP:
+        src->svo_loop = g_value_get_boolean(value);
         break;
     case PROP_OPENCV_CALIB_FILE:
         str = g_value_get_string(value);
@@ -2912,6 +2930,9 @@ void gst_zedsrc_get_property(GObject *object, guint property_id, GValue *value, 
         break;
     case PROP_FORCE_SVGA:
         g_value_set_boolean(value, src->force_svga);
+        break;
+    case PROP_SVO_LOOP:
+        g_value_set_boolean(value, src->svo_loop);
         break;
     case PROP_OPENCV_CALIB_FILE:
         g_value_set_string(value, src->opencv_calibration_file->str);
@@ -4053,7 +4074,8 @@ static gboolean gst_zedsrc_start_camera(GstZedSrc *src) {
             break;
         }
 
-        pos_trk_params.initial_world_transform = sl::Transform(init_or, init_pos);
+        src->init_world_transform = sl::Transform(init_or, init_pos);
+        pos_trk_params.initial_world_transform = src->init_world_transform;
         GST_INFO(" * Initial world transform: T(%g,%g,%g) OR(%g,%g,%g)", src->init_pose_x,
                  src->init_pose_y, src->init_pose_z, src->init_orient_roll, src->init_orient_pitch,
                  src->init_orient_yaw);
@@ -4804,6 +4826,35 @@ static gboolean gst_zedsrc_copy_mat(GstZedSrc *src, sl::Mat &mat, guint8 *dst, s
     return TRUE;
 }
 
+// grab(). With svo-loop, the end of the SVO wraps to the first frame and grabs it, so the stream
+// never ends and nothing downstream (encoders, RTSP clients) sees it restart. The application is
+// told through an element message, since there is no EOS to tell it by. The message is posted
+// only once the first frame after the wrap has been grabbed: an empty or broken SVO falls through
+// to the EOS/error handling of gst_zed_grab() without announcing a play that never runs.
+static sl::ERROR_CODE gst_zedsrc_grab_frame(GstZedSrc *src, sl::RuntimeParameters &rt_params) {
+    sl::ERROR_CODE ret = src->zed.grab(rt_params);
+    if (ret == sl::ERROR_CODE::END_OF_SVOFILE_REACHED && src->svo_loop) {
+        src->zed.setSVOPosition(0);
+        if (src->pos_tracking) {
+            // The camera did not move back to where the SVO started; the recording did. Restart
+            // from the start pose tracking was configured with (init-x/y/z, roll/pitch/yaw).
+            src->zed.resetPositionalTracking(src->init_world_transform);
+        }
+        ret = src->zed.grab(rt_params);
+        // A warning still delivers the frame, as gst_zed_grab() has it
+        if (ret <= sl::ERROR_CODE::SUCCESS) {
+            src->svo_loops++;
+            GST_INFO_OBJECT(src, "End of SVO file reached, looped (wrap %u)", src->svo_loops);
+            gst_element_post_message(
+                GST_ELEMENT(src),
+                gst_message_new_element(GST_OBJECT(src),
+                                        gst_structure_new("zedsrc-svo-looped", "loops",
+                                                          G_TYPE_UINT, src->svo_loops, NULL)));
+        }
+    }
+    return ret;
+}
+
 static GstFlowReturn gst_zedsrc_fill(GstPushSrc *psrc, GstBuffer *buf) {
     GstZedSrc *src = GST_ZED_SRC(psrc);
     GST_TRACE_OBJECT(src, "gst_zedsrc_fill");
@@ -4897,7 +4948,9 @@ static GstFlowReturn gst_zedsrc_fill(GstPushSrc *psrc, GstBuffer *buf) {
 grab:
     flow_ret = gst_zed_grab(GST_ELEMENT(src), &src->wait, unlock_count,
                             src->camera_recovery_timeout_sec,
-                            [src, &zedRtParams]() { return src->zed.grab(zedRtParams); });
+                            [src, &zedRtParams]() {
+                                return gst_zedsrc_grab_frame(src, zedRtParams);
+                            });
     if (flow_ret != GST_FLOW_OK) {
         goto out;
     }
