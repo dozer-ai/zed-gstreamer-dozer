@@ -56,6 +56,8 @@ struct _GstZedSrc {
     gint camera_id;
     gint64 camera_sn;
     GString *svo_file;
+    gboolean force_svga;
+    guint svga_src_height;   // force_svga: image height retrieved from the SDK
     GString *opencv_calibration_file;
     GString *stream_ip;
     gint stream_port;
