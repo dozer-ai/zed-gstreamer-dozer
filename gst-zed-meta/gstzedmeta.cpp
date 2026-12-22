@@ -82,6 +82,7 @@ static gboolean gst_zed_src_meta_init(GstMeta *meta, gpointer params, GstBuffer 
 
     emeta->image_timestamp_ns = 0;
     emeta->center_of_exposure_timestamp_ns = 0;
+    emeta->frame_number = 0;
     return true;
 }
 
@@ -171,6 +172,7 @@ GstZedSrcMeta *gst_buffer_copy_zed_src_meta(GstBuffer *buffer, GstZedSrcMeta *me
     if (out_meta) {
         out_meta->image_timestamp_ns = meta->image_timestamp_ns;
         out_meta->center_of_exposure_timestamp_ns = meta->center_of_exposure_timestamp_ns;
+        out_meta->frame_number = meta->frame_number;
     }
 
     return out_meta;

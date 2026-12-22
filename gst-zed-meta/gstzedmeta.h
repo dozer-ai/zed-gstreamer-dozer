@@ -197,6 +197,7 @@ struct _GstZedSrcMeta {
     guint64 center_of_exposure_timestamp_ns;   // Middle of the exposure of the image [ns]
                                                // (TIME_REFERENCE::IMAGE_CENTER_OF_EXPOSURE,
                                                // ZED SDK v5.5+). 0 if not available
+    gint64 frame_number;   // SVO: the frame's position in the file, counting from 0; live: frame_id
 };
 
 namespace skeleton {
