@@ -795,6 +795,7 @@ It also carries the camera timestamps of the image, in nanoseconds:
 
 * `image_timestamp_ns`: timestamp of the image (`sl::TIME_REFERENCE::IMAGE`)
 * `center_of_exposure_timestamp_ns`: middle of the exposure of the image (`sl::TIME_REFERENCE::IMAGE_CENTER_OF_EXPOSURE`, SDK 5.5+), to align the frames with sensors that timestamp their measures, such as a LiDAR. Available with the ZED X, ZED X Mini, ZED X One GS and ZED X One 4K cameras, `0` otherwise
+* `frame_number`: an SVO frame's position in the file, counting from 0 (it restarts at 0 when `svo-loop` wraps); for a live camera, the count of frames this element has sent since its stream started
 
 To copy the metadata to another buffer, use `gst_buffer_copy_zed_src_meta()`.
 
