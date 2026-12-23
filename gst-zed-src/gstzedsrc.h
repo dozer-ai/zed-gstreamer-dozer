@@ -26,13 +26,15 @@
 
 #include "sl/Camera.hpp"
 
+#include "common/gst-zed-unlock.hpp"
+
 G_BEGIN_DECLS
 
 #define GST_TYPE_ZED_SRC (gst_zedsrc_get_type())
 #define GST_ZED_SRC(obj) (G_TYPE_CHECK_INSTANCE_CAST((obj), GST_TYPE_ZED_SRC, GstZedSrc))
 #define GST_ZED_SRC_CLASS(klass)                                                                   \
     (G_TYPE_CHECK_CLASS_CAST((klass), GST_TYPE_ZED_SRC, GstZedSrcClass))
-#define GST_IS_ZED_SRC(obj)       (G_TYPE_CHECK_INSTANCE_TYPE((obj), GST_TYPE_ZED_SRC))
+#define GST_IS_ZED_SRC(obj) (G_TYPE_CHECK_INSTANCE_TYPE((obj), GST_TYPE_ZED_SRC))
 #define GST_IS_ZED_SRC_CLASS(obj) (G_TYPE_CHECK_CLASS_TYPE((klass), GST_TYPE_ZED_SRC))
 
 typedef struct _GstZedSrc GstZedSrc;
@@ -53,20 +55,23 @@ struct _GstZedSrc {
     gint camera_image_flip;
     gint camera_id;
     gint64 camera_sn;
-    GString svo_file;
-    gboolean svo_real_time_mode;   // SVO playback: real-time pacing (drops frames under load) vs process every frame
+    GString *svo_file;
     gboolean force_svga;
-    gboolean svo_loop;        // SVO playback: seek back to the start at the end instead of EOS
-    guint svo_loops;          // svo_loop: how many times the SVO has wrapped
-    gint64 frames_grabbed;    // live: frames grabbed so far, the next frame's number
-    guint svga_src_height;    // force_svga: image height retrieved from the SDK
-    GString opencv_calibration_file;
-    GString stream_ip;
+    guint svga_src_height;   // force_svga: image height retrieved from the SDK
+    gboolean svo_loop;       // SVO playback: seek back to the start at the end instead of EOS
+    guint svo_loops;         // svo_loop: how many times the SVO has wrapped
+    GString *opencv_calibration_file;
+    GString *stream_ip;
     gint stream_port;
     gint stream_type;
+    gint resolved_stream_type;   // Actual stream type after auto-negotiation (-1 = not resolved)
+    gboolean nv12_rectified;     // Rectified images in the NV12 zero-copy stream types
     gfloat depth_min_dist;
     gfloat depth_max_dist;
     gint depth_mode;   // Depth mode [enum]
+    gint depth_precision;   // sl::DEPTH_PRECISION depth_precision
+    gboolean allow_depth_cuda_graph;
+    gint depth_compute_device;   // sl::DEPTH_COMPUTE_DEVICE depth_compute_device
     gboolean camera_disable_self_calib;
     gint depth_stabilization;
     gint coord_sys;
@@ -75,16 +80,33 @@ struct _GstZedSrc {
     gint roi_y;
     gint roi_w;
     gint roi_h;
-    // gboolean enable_right_side_measure;
+    gboolean svo_real_time;
+    gint sdk_gpu_id;
+    GString *sdk_verbose_log_file;
+    GString *optional_settings_path;
+    gboolean sensors_required;
+    gint imu_sampling_rate;   // sl::IMU_SAMPLING_RATE imu_sampling_rate
+    gint imu_accel_range;     // sl::ACCELEROMETER_RANGE imu_accelerometer_range
+    gint imu_gyro_range;      // sl::GYROSCOPE_RANGE imu_gyroscope_range
+    gboolean enable_image_enhancement;
+    gfloat open_timeout_sec;
+    gfloat camera_recovery_timeout_sec;   // How long to wait for a restarting camera, 0: no wait
+    gboolean async_grab_camera_recovery;
+    gfloat grab_compute_capping_fps;
+    gboolean enable_image_validity_check;
+    gboolean async_image_retrieval;
+    gint max_working_res_w;
+    gint max_working_res_h;
 
     gint confidence_threshold;
     gint texture_confidence_threshold;
     gint measure3D_reference_frame;
     gboolean fill_mode;
+    gboolean remove_saturated_areas;
 
     gboolean pos_tracking;
     gboolean camera_static;
-    GString area_file_path;
+    GString *area_file_path;
     gboolean enable_area_memory;
     gboolean enable_imu_fusion;
     gboolean enable_pose_smoothing;
@@ -99,8 +121,13 @@ struct _GstZedSrc {
     gfloat init_orient_yaw;
     sl::Transform init_world_transform;   // pos_tracking: start pose built from init-*; svo_loop resets to it
     gint pos_trk_mode;
+    gint pos_trk_compute_pref;   // sl::COMPUTE_PREFERENCE compute_preference
 
     gboolean object_detection;
+    guint od_instance_id;
+    GString *od_custom_onnx_file;
+    gint od_custom_onnx_dynamic_input_shape_w;
+    gint od_custom_onnx_dynamic_input_shape_h;
     gboolean od_enable_tracking;                     // bool enable_tracking
     gboolean od_enable_segm_output;                  // bool enable_segmentation TODO
     gint od_detection_model;                         // sl::OBJECT_DETECTION_MODEL detection_model
@@ -127,6 +154,7 @@ struct _GstZedSrc {
     gboolean body_tracking;
     gboolean bt_enable_segm_output;   // bool enable_segmentation
     gint bt_model;                    // sl::BODY_TRACKING_MODEL detection_model
+    gint bt_model_gen;                // sl::BODY_TRACKING_MODEL_GEN model_gen
     gint bt_format;                   // sl::BODY_FORMAT body_format
     gboolean bt_reduce_precision;     // bool allow_reduced_precision_inference
     gfloat bt_max_range;              // float max_range
@@ -158,16 +186,52 @@ struct _GstZedSrc {
     gint whitebalance_temperature;
     gboolean whitebalance_temperature_auto;
     gboolean led_status;
+    // Color correction matrix: "" for the one of the camera, or 9 numbers. Protected by the object
+    // lock, it can be changed while playing: ccm_updated asks the streaming thread to apply it
+    GString *color_correction_matrix;
+    gboolean ccm_updated;
+
+    // SVO Recording (runtime)
+    gboolean svo_rec_enable;
+    GString *svo_rec_filename;
+    gint svo_rec_compression;
+    gboolean svo_rec_active;   // Internal state: is recording currently active
     // <---- Properties
 
     GstClockTime acq_start_time;
     guint32 last_frame_count;
     guint32 total_dropped_frames;
+    guint64 buffer_index;   // Frame counter for buffer offset
 
     GstCaps *caps;
     guint out_framesize;
+    sl::Resolution retrieve_res;   // Size of the BGRA and depth images: the working resolution
 
-    gboolean stop_requested;
+    GstZedWait wait;   // What create() waits for, ended by unlock()
+
+#ifdef SL_ENABLE_ADVANCED_CAPTURE_API
+    // Raw NV12 buffers point into the camera capture buffers: the camera is only closed once the
+    // ones still used downstream are released
+    gint raw_buffers_in_use;
+    gboolean close_pending;
+    GMutex close_lock;
+#endif
+
+#if defined(SL_ENABLE_ADVANCED_CAPTURE_API) && defined(HAVE_NVBUFSURFTRANSFORM)
+    // Reusable destination surfaces for NV12 stereo side-by-side composition, also used to hold
+    // the copies of rectified NV12 frames (see nv12_rectified). Never destroyed while downstream
+    // holds them (see gst_zedsrc_stereo_sbs_pool_acquire)
+#define GST_ZEDSRC_STEREO_SBS_POOL_SIZE 4
+    gpointer stereo_sbs_pool[GST_ZEDSRC_STEREO_SBS_POOL_SIZE];
+    gint stereo_sbs_pool_in_use[GST_ZEDSRC_STEREO_SBS_POOL_SIZE];
+    guint stereo_sbs_release_count;   // Incremented under wait.lock when downstream releases one
+    guint32 stereo_sbs_pool_width;
+    guint32 stereo_sbs_pool_height;
+    gint stereo_sbs_pool_gpu_id;
+    gint stereo_sbs_pool_mem_type;
+    gint stereo_sbs_pool_layout;
+    gint stereo_sbs_pool_color_format;
+#endif
 };
 
 struct _GstZedSrcClass {

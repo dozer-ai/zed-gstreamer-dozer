@@ -16,7 +16,18 @@ if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 14)
 endif()
 
-add_definitions(-Werror=return-type)
+if(NOT WIN32)
+    add_definitions(-Werror=return-type 
+                    -Wfatal-errors
+                    -Wno-deprecated-declarations
+                    -Werror=overflow
+                    -Werror=uninitialized
+                    -Werror=delete-incomplete
+                    #-Werror=shadow
+                    -Werror=array-bounds
+                    -Werror=vla
+                    -Walloc-zero)
+endif()
 
 set(CMAKE_SHARED_MODULE_PREFIX "lib")
 set(CMAKE_SHARED_LIBRARY_PREFIX "lib")
@@ -69,7 +80,7 @@ include_directories(
 )
 
 # values used when registering plugins
-add_definitions(-DGST_PACKAGE_VERSION="5.0")
+add_definitions(-DGST_PACKAGE_VERSION="5.6")
 add_definitions(-DGST_PACKAGE_LICENSE="LGPL")
 add_definitions(-DGST_PACKAGE_ORIGIN="https://github.com/stereolabs/zed-gstreamer")
 add_definitions(-DGST_PACKAGE_NAME="${CMAKE_PROJECT_NAME}")
@@ -154,6 +165,8 @@ if(L4T_FOUND)
         if(${L4T_REVISION} GREATER_EQUAL "3")
             add_subdirectory(gst-zedxone-src)
         endif()
+    elseif(${L4T_RELEASE} GREATER "36")
+        add_subdirectory(gst-zedxone-src)
     endif()
 endif()
 add_subdirectory(gst-zed-demux)
