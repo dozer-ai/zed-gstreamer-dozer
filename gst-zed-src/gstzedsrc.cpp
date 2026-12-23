@@ -4766,8 +4766,8 @@ static void gst_zedsrc_attach_metadata(GstZedSrc *src, GstBuffer *buf, GstClockT
     if (meta) {
         meta->image_timestamp_ns =
             src->zed.getTimestamp(sl::TIME_REFERENCE::IMAGE).getNanoseconds();
-        // After a grab the SVO position is the next frame's: this frame is one before it.
-        meta->frame_number = src->svo_file->len ? src->zed.getSVOPosition() - 1 : offset;
+        // After a grab the SVO position is the grabbed frame's (the first frame is 0).
+        meta->frame_number = src->svo_file->len ? src->zed.getSVOPosition() : offset;
 #if GST_ZEDSRC_SDK_AT_LEAST(5, 5)
         // USB cameras and the HDR family report no per-frame exposure: the SDK would only return 0
         // and log a warning
