@@ -20,8 +20,8 @@
 
 GStreamer package for ZED Cameras. The package is composed of several elements:
 
-* [`zedsrc`](./gst-zed-src): acquires camera color image and depth map and pushes them in a GStreamer pipeline.
-* [`zedxonesrc`](./gst-zedxone-src): acquires camera color image from a ZED X One GS or ZED X One 4K camera and pushes them in a GStreamer pipeline. Note: this element does not use the ZED SDK, but a porting of the [zedx-one-capture](https://github.com/stereolabs/zedx-one-capture) library.
+* [`zedsrc`](./gst-zed-src): acquires camera color image and depth map and pushes them in a GStreamer pipeline. Supports zero-copy NV12 output on Jetson for live GMSL cameras (ZED X, ZED X Mini) with SDK 5.2+, raw or rectified (SDK 5.5+, also for the ZED X HDR cameras).
+* [`zedxonesrc`](./gst-zedxone-src): acquires camera color image from a ZED X One GS, ZED X One 4K, ZED X One HDR or ZED X One Core camera with the ZED SDK `sl::CameraOne` API and pushes them in a GStreamer pipeline.
 * [`zedmeta`](./gst-zed-meta): GStreamer library to define and handle the ZED metadata (Positional Tracking data, Sensors data, Detected Object data, Detected Skeletons data).
 * [`zeddemux`](./gst-zed-demux): receives a composite `zedsrc` stream (`color left + color right` data or `color left + depth map` + metadata),
   processes the eventual depth data and pushes them in two separated new streams named `src_left` and `src_aux`. A third source pad is created for metadata to be externally processed.
@@ -34,13 +34,13 @@ GStreamer package for ZED Cameras. The package is composed of several elements:
 
 ### Prerequisites
 
-* [ZED SDK v5.0-EA](https://www.stereolabs.com/developers/release/5.0)
+* [ZED SDK v5.6](https://www.stereolabs.com/developers/release/5.6). Older ZED SDK v5 versions are supported, without the features marked `SDK 5.6+` (and `SDK 5.5+` before v5.5)
 * CMake (v3.6+)
 * GStreamer 1.0
 
 ### Windows installation
 
-* Install the latest ZED SDK v5.0-EA from the [official download page](https://www.stereolabs.com/developers/release/5.0) [Optional to compile the `zedsrc` element to acquire data from a ZED camera device]
+* Install the latest ZED SDK from the [official download page](https://www.stereolabs.com/developers/release/5.6) [Optional to compile the `zedsrc` element to acquire data from a ZED camera device]
 * Install [Git](https://git-scm.com/) or download a ZIP archive
 * Install [CMake](https://cmake.org/)
 * Install a [GStreamer distribution (**both `runtime` and `development` installers**)](https://gstreamer.freedesktop.org/download/).
@@ -61,7 +61,7 @@ GStreamer package for ZED Cameras. The package is composed of several elements:
 
 #### Install prerequisites
 
-* Install the latest ZED SDK v5.0-EA from the [official download page](https://www.stereolabs.com/developers/release/5.0)
+* Install the latest ZED SDK from the [official download page](https://www.stereolabs.com/developers/release/5.6)
 
 * Update the list of `apt` available packages
 
@@ -79,7 +79,7 @@ GStreamer package for ZED Cameras. The package is composed of several elements:
 
      `$ sudo apt install libgstreamer1.0-0 gstreamer1.0-libav libgstrtspserver-1.0-0 gstreamer1.0-tools gstreamer1.0-x gstreamer1.0-alsa gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-qt5 gstreamer1.0-pulseaudio libgstreamer1.0-dev libgstrtspserver-1.0-dev libgstreamer-plugins-base1.0-0 libgstreamer-plugins-base1.0-dev libgstreamer-plugins-good1.0-0 libgstreamer-plugins-good1.0-dev libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-bad1.0-dev`
 
-* [Optional] Install OpenCV to build the `zedodverlay` filter
+* [Optional] Install OpenCV to build the `zedodoverlay` filter
 
      `$ sudo apt install libopencv-dev libopencv-contrib-dev`
 
@@ -133,6 +133,9 @@ sudo make install
 Most of the properties follow the same name as the C++ API. Except that `_` is replaced by `-` to follow gstreamer common formatting.
 
 ```bash
+  allow-depth-cuda-graph: Lower the CPU cost and the runtime of the NEURAL depth by recording its computation once, at the cost of a larger share of the GPU (SDK 5.5+)
+                        flags: readable, writable
+                        Boolean. Default: false
   area-file-path      : Area localization file that describes the surroundings, saved from a previous tracking session.
                         flags: readable, writable
                         String. Default: ""
@@ -172,6 +175,11 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   bt-min-keypoints    : Specify the Minimum keypoints threshold.
                         flags: readable, writable
                         Integer. Range: 0 - 70 Default: 5 
+  bt-model-gen        : Generation of the body tracking network (SDK 5.5+)
+                        flags: readable, writable
+                        Enum "GstZedSrcBtModelGen" Default: 1, "GEN_2"
+                           (0): GEN_1            - Previous body tracking network
+                           (1): GEN_2            - More robust in crowded scenes and to unusual body orientations, detects people further away. Used with the MEDIUM and ACCURATE models in BODY_18 and BODY_34 formats, the other configurations fall back to GEN_1
   bt-prediction-timeout-s: Body Tracking prediction timeout (sec)
                         flags: readable, writable
                         Float. Range:               0 -               1 Default:             0.2 
@@ -186,9 +194,9 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
                         Enum "GstZedSrcFPS" Default: 15, "15  FPS"
                            (120): 120 FPS          - only SVGA (GMSL2) resolution
                            (100): 100 FPS          - only VGA (USB3) resolution
-                           (60): 60  FPS          - VGA (USB3), HD720, HD1080 (GMSL2), and HD1200 (GMSL2) resolutions
-                           (30): 30  FPS          - VGA (USB3), HD720 (USB3) and HD1080 (USB3/GMSL2) resolutions
-                           (15): 15  FPS          - all resolutions (NO GMSL2)
+                           (60): 60  FPS          - VGA (USB3), HD720 (USB3), HD1080 (GMSL2), HD1200 (GMSL2) and SVGA (GMSL2) resolutions
+                           (30): 30  FPS          - VGA (USB3), HD720 (USB3), HD1080 (USB3/GMSL2), HD1200 (GMSL2) and SVGA (GMSL2) resolutions
+                           (15): 15  FPS          - all resolutions
   camera-id           : Select camera from cameraID
                         flags: readable, writable
                         Integer. Range: 0 - 255 Default: 0 
@@ -247,6 +255,9 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   ctrl-brightness     : Image brightness
                         flags: readable, writable
                         Integer. Range: 0 - 8 Default: 4 
+  ctrl-color-correction-matrix: 3x3 matrix converting the sensor RGB values to linear sRGB, row by row: 9 numbers separated by spaces or commas. Empty for the color correction of the camera. ZED X cameras, can be changed while playing (SDK 5.6+)
+                        flags: readable, writable
+                        String. Default: ""
   ctrl-contrast       : Image contrast
                         flags: readable, writable
                         Integer. Range: 0 - 8 Default: 4 
@@ -283,6 +294,13 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   ctrl-whitebalance-temperature: Image white balance temperature
                         flags: readable, writable
                         Integer. Range: 2800 - 6500 Default: 4600 
+  depth-compute-device: Processor that runs the NEURAL depth network. DLA and PVA (experimental) run the NEURAL_LIGHT depth mode on an accelerator of a Jetson to leave the GPU to the application, and fall back to the GPU where they cannot be used (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedSrcDepthComputeDevice" Default: 0, "AUTO"
+                           (0): AUTO             - The processor that gives the best depth performance (currently the GPU)
+                           (1): GPU              - The GPU
+                           (2): DLA              - Experimental. NEURAL_LIGHT on a DLA of a Jetson AGX Orin or Orin NX with JetPack 6
+                           (3): PVA              - Experimental. NEURAL_LIGHT on the PVA of a Jetson AGX Orin, Orin NX (JetPack 6 and 7.2) or Thor
   depth-maximum-distance: Maximum depth value
                         flags: readable, writable
                         Float. Range:             500 -           40000 Default:           20000 
@@ -292,12 +310,19 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   depth-mode          : Depth Mode
                         flags: readable, writable
                         Enum "GstZedsrcDepthMode" Default: 0, "NONE"
-                           (5): NEURAL_PLUS      - More accurate Neural disparity estimation, Requires AI module.
-                           (4): NEURAL           - End to End Neural disparity estimation, requires AI module
+                           (8): NEURAL_MAX       - Most accurate Neural disparity estimation, requires AI module. For high-end GPUs (e.g. Jetson AGX Thor) or SVO processing (SDK 5.6+)
+                           (6): NEURAL_PLUS      - More accurate Neural disparity estimation, Requires AI module.
+                           (5): NEURAL           - End to End Neural disparity estimation, requires AI module
+                           (4): NEURAL_LIGHT     - End to End Neural disparity estimation (light), requires AI module
                            (3): ULTRA            - Computation mode favorising edges and sharpness. Requires more GPU memory and computation power.
                            (2): QUALITY          - Computation mode designed for challenging areas with untextured surfaces.
                            (1): PERFORMANCE      - Computation mode optimized for speed.
                            (0): NONE             - This mode does not compute any depth map. Only rectified stereo images will be available.
+  depth-precision     : Precision of the NEURAL depth inference (SDK 5.5+)
+                        flags: readable, writable
+                        Enum "GstZedSrcDepthPrecision" Default: 0, "FP16"
+                           (0): FP16             - Default precision
+                           (1): INT8             - 8-bit inference, faster and lighter at an accuracy cost, for the NEURAL_LIGHT, NEURAL, NEURAL_PLUS and NEURAL_MAX depth modes (FP8 on the GPUs that support it). Falls back to FP16 when not supported. With SDK 5.5, NEURAL depth mode only
   depth-stabilization : Enable depth stabilization
                         flags: readable, writable
                         Integer. Range: 0 - 100 Default: 1 
@@ -319,6 +344,29 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   fill-mode           : Specify the Depth Fill Mode
                         flags: readable, writable
                         Boolean. Default: false
+  imu-accelerometer-range: Full-scale range of the accelerometer of the ZED X family cameras, with ZED X driver 1.5.0 or newer: a smaller range gives a finer resolution, a larger one avoids saturation (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedSrcAccelRange" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (+/-12 g on ZED X cameras)
+                           (1): G_3              - +/-3 g
+                           (2): G_6              - +/-6 g
+                           (3): G_12             - +/-12 g
+                           (4): G_24             - +/-24 g
+  imu-gyroscope-range : Full-scale range of the gyroscope of the ZED X family cameras, with ZED X driver 1.5.0 or newer (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedSrcGyroRange" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (+/-1000 deg/s on ZED X cameras)
+                           (1): DPS_250          - +/-250 deg/s
+                           (2): DPS_500          - +/-500 deg/s
+                           (3): DPS_1000         - +/-1000 deg/s
+                           (4): DPS_2000         - +/-2000 deg/s
+  imu-sampling-rate   : IMU sampling rate of the ZED X family cameras (the others keep their default). OFF opens the camera without its IMU (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedSrcImuSamplingRate" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (200 Hz on ZED X cameras)
+                           (1): HZ_200           - 200 Hz
+                           (2): HZ_400           - 400 Hz (ZED X driver 1.5.0 or newer)
+                           (3): OFF              - The camera is opened without its IMU (requires sensors-required=false)
   initial-world-transform-pitch: Pitch orientation of the camera in the world frame when the camera is started
                         flags: readable, writable
                         Float. Range:               0 -             360 Default:               0 
@@ -337,7 +385,7 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   initial-world-transform-z: Z position of the camera in the world frame when the camera is started
                         flags: readable, writable
                         Float. Range:   -3.402823e+38 -    3.402823e+38 Default:               0 
-  input-stream-ip     : Specify IP adress when using streaming input
+  input-stream-ip     : Specify IP address when using streaming input
                         flags: readable, writable
                         String. Default: ""
   input-stream-port   : Specify port when using streaming input
@@ -354,6 +402,9 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   num-buffers         : Number of buffers to output before sending EOS (-1 = unlimited)
                         flags: readable, writable
                         Integer. Range: -1 - 2147483647 Default: -1 
+  nv12-rectified      : Output rectified images instead of the raw sensor images with the NV12 zero-copy stream types (Jetson, SDK 5.5+). With stream-type=-1 (Auto), also allows NV12 for the ZED X HDR cameras
+                        flags: readable, writable
+                        Boolean. Default: false
   od-allow-reduced-precision-inference: Set to TRUE to allow inference to run at a lower precision to improve runtime
                         flags: readable, writable
                         Boolean. Default: false
@@ -383,10 +434,10 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
                         Float. Range:               0 -             100 Default:              50 
   od-detection-filter-mode: Object Detection Filter Mode
                         flags: readable, writable
-                        Enum "GstZedSrcOdFilterMode" Default: 2, "(null)"
-                           (1): (null)           - SDK will not apply any preprocessing to the detected objects
-                           (1): (null)           - SDK will remove objects that are in the same 3D position as an already tracked object (independant of class ID)
-                           (2): (null)           - SDK will remove objects that are in the same 3D position as an already tracked object of the same class ID.
+                        Enum "GstZedSrcOdFilterMode" Default: 2, "NMS3D_PER_CLASS"
+                           (0): NONE             - SDK will not apply any preprocessing to the detected objects
+                           (1): NMS3D            - SDK will remove objects that are in the same 3D position as an already tracked object (independant of class ID)
+                           (2): NMS3D_PER_CLASS  - SDK will remove objects that are in the same 3D position as an already tracked object of the same class ID.
   od-detection-model  : Object Detection Model
                         flags: readable, writable
                         Enum "GstZedSrcOdModel" Default: 1, "Object Detection Multi class MEDIUM"
@@ -395,6 +446,18 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
                            (2): Object Detection Multi class ACCURATE - Any objects, bounding box based, more accurate but slower than the base model
                            (3): Person Head FAST - Bounding Box detector specialized in person heads, particularly well suited for crowded environments, the person localization is also improved
                            (4): Person Head ACCURATE - Bounding Box detector specialized in person heads, particularly well suited for crowded environments, the person localization is also improved, more accurate but slower than the base model
+                           (6): Custom YOLO-like Box Objects - For internal inference using your own custom YOLO-like model. Requires od-custom-onnx-file property to be set.
+                           (7): Custom RF-DETR-like Box Objects - For internal inference using your own custom RF-DETR / DETR-like model (two outputs, NMS-free). Requires od-custom-onnx-file property to be set. (SDK 5.5+)
+                           (8): Custom Box Objects (auto-detect) - For internal inference using your own custom ONNX model, auto-detecting YOLO-like vs RF-DETR/DETR-like. Requires od-custom-onnx-file property to be set. (SDK 5.5+)
+  od-custom-onnx-file : Path to custom ONNX file for the custom detection models
+                        flags: readable, writable
+                        String. Default: ""
+  od-custom-onnx-dynamic-input-shape-w: Dynamic input shape width for custom ONNX model
+                        flags: readable, writable
+                        Integer. Range: 128 - 4096 Default: 512
+  od-custom-onnx-dynamic-input-shape-h: Dynamic input shape height for custom ONNX model
+                        flags: readable, writable
+                        Integer. Range: 128 - 4096 Default: 512
   od-enable-tracking  : Set to TRUE to enable tracking for the detected objects
                         flags: readable, writable
                         Boolean. Default: true
@@ -416,18 +479,26 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   pos-depth-min-range : This setting allows you to change the minmum depth used by the SDK for Positional Tracking.
                         flags: readable, writable
                         Float. Range:              -1 -           65535 Default:              -1 
+  positional-tracking-compute-preference: How much GPU the GEN_3 positional tracking may use. PREFER_GPU makes the tracking faster at the cost of GPU usage (SDK 5.5+)
+                        flags: readable, writable
+                        Enum "GstZedSrcComputePref" Default: 0, "AUTO"
+                           (0): AUTO             - Let the ZED SDK choose
+                           (1): PREFER_CPU       - Keep the processing on the CPU
+                           (2): PREFER_GPU       - Use the GPU when it is faster
+                           (3): PREFER_ACCELERATORS - Experimental. Run part of the GEN_3 tracking on the PVA of a Jetson AGX Orin, Orin NX or Thor, using less CPU (AUTO elsewhere) (SDK 5.6+)
   positional-tracking-mode: Positional tracking mode
                         flags: readable, writable
-                        Enum "GstZedsrcPtMode" Default: 1, "GEN_2"
-                           (0): GEN_1            - Generation 1
-                           (1): GEN_2            - Generation 2
+                        Enum "GstZedsrcPtMode" Default: 0, "GEN_1"
+                           (0): GEN_1            - Generation 1 (default, fast and stable, requires depth)
+                           (1): GEN_2            - Generation 2 (deprecated)
+                           (2): GEN_3            - Generation 3 (fast and accurate, works even without depth)
   roi                 : Enable region of interest filtering
                         flags: readable, writable
                         Boolean. Default: false
   roi-h               : Region of interest height (-1 to not set ROI)
                         flags: readable, writable
                         Integer. Range: -1 - 1242 Default: -1 
-  roi-w               : Region of intererst width (-1 to not set ROI)
+  roi-w               : Region of interest width (-1 to not set ROI)
                         flags: readable, writable
                         Integer. Range: -1 - 2208 Default: -1 
   roi-x               : Region of interest top left 'X' coordinate (-1 to not set ROI)
@@ -450,13 +521,32 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
                         Boolean. Default: true
   stream-type         : Image stream type
                         flags: readable, writable
-                        Enum "GstZedSrcCoordSys" Default: 0, "Left image [BGRA]"
+                        Enum "GstZedSrcStreamType" Default: 0, "Left image [BGRA]"
+                           (-1): Auto [prefer NV12 zero-copy] - Auto-negotiate format based on downstream
                            (0): Left image [BGRA] - 8 bits- 4 channels Left image
                            (1): Right image [BGRA] - 8 bits- 4 channels Right image
                            (2): Stereo couple up/down [BGRA] - 8 bits- 4 channels bit Left and Right
                            (3): Depth image [GRAY16_LE] - 16 bits depth
                            (4): Left and Depth up/down [BGRA] - 8 bits- 4 channels Left and Depth(image)
+                           (5): Stereo couple left/right [BGRA] - 8 bits- 4 channels Left and Right side-by-side
+                           (6): Raw NV12 left zero-copy [NV12] - Zero-copy NV12 raw buffer (ZED X cameras only, SDK 5.2+)
+                           (7): Raw NV12 stereo zero-copy [NV12] - Zero-copy NV12 stereo left + right side-by-side (ZED X cameras only, SDK 5.2+)
+                           (8): Raw NV12 right zero-copy [NV12] - Zero-copy NV12 right eye only (ZED X cameras only, SDK 5.2+)
   svo-file-path       : Input from SVO file
+                        flags: readable, writable
+                        String. Default: ""
+  svo-recording-compression: Compression mode for SVO recording
+                        flags: readable, writable
+                        Enum "GstZedsrcSvoCompression" Default: 2, "H265"
+                           (0): LOSSLESS         - Lossless (PNG/ZSTD, CPU)
+                           (1): H264             - H264 (GPU)
+                           (2): H265             - H265/HEVC (GPU)
+                           (3): H264_LOSSLESS    - H264 Lossless (GPU)
+                           (4): H265_LOSSLESS    - H265 Lossless (GPU)
+  svo-recording-enable: Start/stop SVO recording at runtime (requires svo-recording-filename to be set)
+                        flags: readable, writable
+                        Boolean. Default: false
+  svo-recording-filename: Output filename for SVO recording (.svo2 extension recommended)
                         flags: readable, writable
                         String. Default: ""
   texture-confidence-threshold: Specify the Texture Confidence Threshold
@@ -490,7 +580,10 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
                            (3): QHDPLUS          - 3200x1800 (only ZED X One 4K)
                            (2): HD1200           - 1920x1200
                            (1): HD1080           - 1920x1080
-                           (0): SVGA             - 960x600 (only ZED X One GS)
+                           (0): SVGA             - 960x600 (only ZED X One GS and Core)
+                           (5): HD1536           - 1920x1536 (only ZED X One HDR)
+                           (6): XVGA             - 960x768 (only ZED X One HDR, SDK 5.3+)
+                           (7): TXGA             - 640x512 (only ZED X One HDR, SDK 5.3+)
   camera-sn           : Select camera from the serial number
                         flags: readable, writable
                         Integer64. Range: 0 - 999999999 Default: 0 
@@ -527,6 +620,9 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   ctrl-auto-exposure-range-min: Minimum exposure time in microseconds for the automatic exposure setting
                         flags: readable, writable
                         Integer. Range: 1024 - 66666 Default: 1024 
+  ctrl-color-correction-matrix: 3x3 matrix converting the sensor RGB values to linear sRGB, row by row: 9 numbers separated by spaces or commas. Empty for the color correction of the camera. Can be changed while playing (SDK 5.6+)
+                        flags: readable, writable
+                        String. Default: ""
   ctrl-denoising      : Denoising factor
                         flags: readable, writable
                         Integer. Range: 0 - 100 Default: 50 
@@ -560,6 +656,29 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   enable-hdr          : Enable HDR if supported by resolution and frame rate.
                         flags: readable, writable
                         Boolean. Default: false
+  imu-accelerometer-range: Full-scale range of the accelerometer, with ZED X driver 1.5.0 or newer: a smaller range gives a finer resolution, a larger one avoids saturation (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedXOneSrcAccelRange" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (+/-12 g)
+                           (1): G_3              - +/-3 g
+                           (2): G_6              - +/-6 g
+                           (3): G_12             - +/-12 g
+                           (4): G_24             - +/-24 g
+  imu-gyroscope-range : Full-scale range of the gyroscope, with ZED X driver 1.5.0 or newer (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedXOneSrcGyroRange" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (+/-1000 deg/s)
+                           (1): DPS_250          - +/-250 deg/s
+                           (2): DPS_500          - +/-500 deg/s
+                           (3): DPS_1000         - +/-1000 deg/s
+                           (4): DPS_2000         - +/-2000 deg/s
+  imu-sampling-rate   : IMU sampling rate. OFF opens the camera without its IMU (SDK 5.6+)
+                        flags: readable, writable
+                        Enum "GstZedXOneSrcImuSamplingRate" Default: 0, "DEFAULT"
+                           (0): DEFAULT          - Camera default (200 Hz)
+                           (1): HZ_200           - 200 Hz
+                           (2): HZ_400           - 400 Hz (ZED X driver 1.5.0 or newer)
+                           (3): OFF              - The camera is opened without its IMU
   name                : The name of the object
                         flags: readable, writable, 0x2000
                         String. Default: "zedxonesrc0"
@@ -569,6 +688,9 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
   opencv-calibration-file: Optional OpenCV Calibration File
                         flags: readable, writable
                         String. Default: ""
+  output-rectified-image: Enable image rectification (disable for custom optics without calibration)
+                        flags: readable, writable
+                        Boolean. Default: true
   parent              : The parent of the object
                         flags: readable, writable, 0x2000
                         Object of type "GstObject"
@@ -654,7 +776,7 @@ Most of the properties follow the same name as the C++ API. Except that `_` is r
 ## Metadata
 
 The `zedsrc` element add metadata to the video stream containing information about the original frame size,
-the camera position and orientatio, the sensors data and the object and skeleton detected by the Object Detection
+the camera position and orientation, the sensors data and the object and skeleton detected by the Object Detection
 module.
 The `zeddatacsvsink` and `zedodoverlay` elements demonstrate how to handle, respectively, the sensors data and the
 detected object data.
@@ -666,8 +788,16 @@ The GstZedSrcMeta is subdivided in four sub-structures:
 
 * `ZedInfo`: info about camera model, stream type and original stream size
 * `ZedPose`: position and orientation of the camera if positional tracking is enabled
-* `ZedSensors`: sensors data (only ZED-Mini and ZED2)
-* `ZedObjectData`: detected object information (only ZED2)
+* `ZedSensors`: sensors data (all camera models with IMU support, i.e. all except the original ZED)
+* `ZedObjectData`: detected object information (requires AI module, i.e. ZED 2 or newer)
+
+It also carries the camera timestamps of the image, in nanoseconds:
+
+* `image_timestamp_ns`: timestamp of the image (`sl::TIME_REFERENCE::IMAGE`)
+* `center_of_exposure_timestamp_ns`: middle of the exposure of the image (`sl::TIME_REFERENCE::IMAGE_CENTER_OF_EXPOSURE`, SDK 5.5+), to align the frames with sensors that timestamp their measures, such as a LiDAR. Available with the ZED X, ZED X Mini, ZED X One GS and ZED X One 4K cameras, `0` otherwise
+* `frame_number`: an SVO frame's position in the file, counting from 0 (it restarts at 0 when `svo-loop` wraps); for a live camera, the count of frames this element has sent since its stream started
+
+To copy the metadata to another buffer, use `gst_buffer_copy_zed_src_meta()`.
 
 More details about the sub-structures are available in the [`gstzedmeta.h` file](./gst-zed-meta/gstzedmeta.h)
 
@@ -823,7 +953,7 @@ More details about the sub-structures are available in the [`gstzedmeta.h` file]
 
 ## RTSP Server *[Available only for Linux]*
 
-An application to start an RTSP server from a text pipeline (using the same sintax of the CLI command [`gst-launch-1.0`](https://gstreamer.freedesktop.org/documentation/tools/gst-launch.html)) is provided.
+An application to start an RTSP server from a text pipeline (using the same syntax of the CLI command [`gst-launch-1.0`](https://gstreamer.freedesktop.org/documentation/tools/gst-launch.html)) is provided.
 
 Usage:
 
@@ -864,6 +994,21 @@ Ready to use scripts are available in the `scripts` folder for Windows, Desktop 
 * local-rgb-skel_fast-overlay : Left/Right in top/bottom image rendering with human body pose FAST overlay
 
 * [Linux only] udp and rtsp sender/receiver.
+
+### Jetson Low-Latency, zero copy buffers for ZED X
+
+The [`scripts/jetson`](./scripts/jetson) folder contains optimized pipelines for hardware-accelerated streaming on NVIDIA Jetson:
+
+* **Zero-copy NV12** (stream-type=6): For ZED X/X Mini with SDK 5.2+, enables direct memory path to hardware encoder with minimal latency
+* **Rectified NV12** (`nv12-rectified=true`): With SDK 5.5+, the NV12 stream types output rectified images, also for the ZED X HDR cameras, e.g. `zedsrc stream-type=6 nv12-rectified=true ! nvv4l2h265enc ! ...`
+* **SRT/RTSP/UDP streaming**: Low-latency streaming scripts with automatic camera detection
+* **DeepStream integration**: Object detection pipelines using NVIDIA DeepStream
+
+Scripts auto-detect camera type (GMSL vs USB) and SDK version to select the optimal pipeline.
+
+The NV12 zero-copy images come from a live GMSL camera: with an SVO file or a stream as input, `stream-type=-1` (Auto) selects BGRA, and the NV12 stream types report an error at start.
+
+The raw NV12 zero-copy images point into the camera capture buffers. When the pipeline is stopped while some of them are still used downstream, the camera is closed once they are released.
 
 ## Related
 

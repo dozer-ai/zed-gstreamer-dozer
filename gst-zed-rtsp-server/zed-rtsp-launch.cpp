@@ -156,6 +156,8 @@ int main(int argc, char *argv[]) {
     g_print(" ZED RTSP Server \n");
     g_print("-----------------\n");
     g_print(" * Stream ready at rtsp://%s:%s/zed-stream\n", host, port);
+    g_print(" * Note: First connection may take a few seconds while the camera initializes.\n");
+    g_print("-----------------\n");
     g_main_loop_run(loop);
 
     return 0;

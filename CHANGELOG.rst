@@ -1,6 +1,95 @@
 LATEST CHANGES
 ==============
 
+ZED SDK v5.6
+--------------
+- Add support for the ZED SDK v5.6 features. They are available when building with ZED SDK v5.6 or newer;
+  older ZED SDK v5 versions are still supported, without them.
+- Add the `NEURAL_MAX` depth mode to the `depth-mode` property of `zedsrc`: the most accurate NEURAL depth, for
+  high-end GPUs such as Jetson AGX Thor or for SVO processing. `depth-precision=INT8` now applies to the `NEURAL_LIGHT`,
+  `NEURAL`, `NEURAL_PLUS` and `NEURAL_MAX` depth modes
+- Add new property `depth-compute-device` to `zedsrc` (experimental) to run the `NEURAL_LIGHT` depth on the DLA or the
+  PVA of a Jetson and leave the GPU to the application. Where the accelerator cannot be used, the depth runs on the GPU
+  and a warning is posted on the bus. The DLA only runs `NEURAL_LIGHT`: another depth mode is reported as an error
+- Add `PREFER_ACCELERATORS` (experimental) to the `positional-tracking-compute-preference` property of `zedsrc`: the
+  GEN_3 positional tracking runs part of its work on the PVA of a Jetson, using less CPU
+- Add new properties `imu-sampling-rate`, `imu-accelerometer-range` and `imu-gyroscope-range` to `zedsrc` and
+  `zedxonesrc` to set the IMU of the ZED X family cameras (400 Hz, full-scale ranges, or no IMU at all with `OFF`).
+  The ZED metadata reports the IMU as unavailable when the camera is opened without it
+- Add new property `ctrl-color-correction-matrix` to `zedsrc` and `zedxonesrc` to apply your own color correction matrix
+  on ZED X cameras, at start or while playing
+- Fix starting `zedsrc` or `zedxonesrc` again after a start that failed once the camera was open (for example a missing
+  area file): with ZED SDK v5.6 the camera could no longer be opened until the element was destroyed
+- The warnings returned when the camera opens, such as the fallback of the depth to the GPU, are now posted on the bus,
+  and the error message of a failed open explains the error, for example a missing AI model that could not be
+  downloaded
+- A fallback of the configuration while streaming is posted once on the bus
+- The NV12 zero-copy stream types of `zedsrc` now report a clear error at start with a USB camera, which has no NV12
+  zero-copy images, instead of failing at the first frame
+- The error of a failed positional tracking start explains the error, for example an area file given while
+  `enable-area-memory` is false, which the GEN_3 positional tracking rejects since ZED SDK v5.6
+- Fix the descriptions of the `camera-fps` values of `zedsrc`: the GMSL2 cameras also run at 15 FPS, at every
+  resolution, and at 30 and 60 FPS in `HD1200` and `SVGA`
+
+ZED SDK v5.5
+--------------
+- Add support for the ZED SDK v5.5 features. They are available when building with ZED SDK v5.5 or newer;
+  older ZED SDK v5 versions are still supported, without them.
+- Add new property `nv12-rectified` to `zedsrc` to output rectified images with the NV12 zero-copy stream types
+  (`stream-type` 6, 7 and 8) on Jetson. The ZED X HDR cameras are supported in this mode
+- Add new property `depth-precision` to `zedsrc` to run the NEURAL depth in INT8
+- Add new property `allow-depth-cuda-graph` to `zedsrc`
+- Add new property `positional-tracking-compute-preference` to `zedsrc`
+- Add new property `bt-model-gen` to `zedsrc` to select the body tracking network generation
+- Add the `Custom RF-DETR-like Box Objects` and `Custom Box Objects (auto-detect)` models to the `od-detection-model`
+  property of `zedsrc`
+- Add the image timestamp and the center of exposure timestamp of each frame to the ZED metadata (`zedsrc` and `zedxonesrc`)
+- Add `gst_buffer_copy_zed_src_meta()` to the `zedmeta` library
+- Add the `HD1536`, `XVGA` and `TXGA` resolutions to `zedxonesrc` for the ZED X One HDR, which could not be opened
+- `zedxonesrc` now skips the camera settings that the camera does not provide instead of failing to start
+- Build `zedxonesrc` on JetPack 7 (L4T 38 and newer)
+- Report a clear error when the raw NV12 zero-copy stream type is requested with a ZED X HDR or ZED X One HDR camera,
+  which do not provide it. The `Auto` stream type of `zedxonesrc` uses BGRA with the ZED X One HDR
+- Fix a crash when a raw NV12 zero-copy image is used after the pipeline is stopped: the camera is now closed once the
+  last image still used downstream is released
+- Fix `zeddatamux` attaching invalid metadata when the data buffer is received after the video buffer
+- Fix `zeddatamux` input buffer leaks, output access after pushing downstream, and buffer overflows when frame sizes
+  increase. Keep the existing copied-buffer matching behavior
+- Accept reduced working resolutions and HDR frame sizes in the mux/demux pad templates
+- Handle padded rows in odd-width 16-bit depth output from `zedsrc` and `zeddemux`
+- Fix the end of an SVO file being reported as an error instead of the end of the stream with the BGRA and depth stream
+  types of `zedsrc` and with `zedxonesrc`
+- Fix `stream-type=-1` (Auto) selecting the NV12 zero-copy output with an SVO file or a stream as input, which failed at
+  the first frame: Auto now selects BGRA, and the NV12 stream types report an error at start with such an input
+- Fix `zedxonesrc` failing to start with an SVO file as input
+- Fix `zedsrc` crashing with `max-working-res-w` / `max-working-res-h`: the BGRA and depth outputs now have the working
+  resolution. The side by side stream type (`stream-type=5`) is now made of the same images as the left and right stream
+  types (the side by side view of the ZED SDK is slightly smoothed)
+- The GEN_3 positional tracking no longer forces the NEURAL depth mode when `depth-mode` is NONE (ZED SDK v5.2 or newer):
+  it runs without depth, which uses much less GPU. Object detection and body tracking still enable the depth
+- `zeddemux` outputs share the memory of the input buffer instead of copying the images (the depth is still converted).
+  Fix a `GStreamer-CRITICAL` when an output fails to push
+- `zedsrc` retrieves the BGRA and depth images straight into the output buffer instead of copying them: 24 to 35 % less
+  CPU per frame with the BGRA stream types at HD1200 60 FPS on Jetson Orin
+- Fix the NV12 stereo zero-copy stream type (`stream-type=7`) stopping after a few frames with a CUDA error 700
+  (`an illegal memory access was encountered`) on Jetson Thor when the stream is encoded with `nvv4l2h264enc` behind
+  `gst-zed-rtsp-launch` (GstRTSPServer), or more generally when downstream holds several frames.
+  When all its NV12 buffers are in use downstream, `zedsrc` now waits for one to be released instead of allocating a
+  temporary one, which the Jetson Thor encoder could still access after it was freed
+- While the camera restarts (for example a ZED X or ZED X One reboot, or the recovery of a GMSL capture shared by
+  several cameras), `zedsrc` and `zedxonesrc` now wait for it and resume the stream when it is back, with a warning on
+  the bus meanwhile, instead of stopping the stream or sending the last image again. The new property
+  `camera-recovery-timeout-sec` sets how long they wait before stopping the stream with an error: 10 seconds by default,
+  0 to stop it at once. Stopping, pausing or flushing the pipeline during that wait, or while `zedsrc` waits for
+  downstream to release a buffer, returns at once
+- A CUDA error left by another element in the streaming thread no longer stops `zedsrc`
+
+ZED SDK v5.1
+--------------
+- Fix memleak on demux chain
+- Added missing parameters for zedsrc and zedxonesrc elements:
+- Fixed memory leaks from parameter parsing in zedsrc and zedxonesrc elements
+
 2025-04-24
 ----------
 - Fix build issues with SDK 5.0 EA on Jetson
